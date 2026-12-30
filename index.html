@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Для тебя</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 54%,#2b0016 0,#0a0006 38%,#000 70%)}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+h1{position:fixed;top:12%;width:100%;margin:0;text-align:center;color:#c9c3c6;font:400 22px system-ui,sans-serif;pointer-events:none;letter-spacing:.08em;text-shadow:0 0 14px #ff3d8f;animation:in 2.5s ease both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+</style>
+</head>
+<body>
+<h1>для тебя:</h1>
+<canvas id="c"></canvas>
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+
+const TEXT = "для*тебя*";   // из этих букв состоит цветок
+const COLORS = ["#35001f","#560030","#7c0042","#a30253","#c70a63","#e61c76","#ff3b8d","#ff6fab","#ffadd2","#fff2f8","#ffd36b"];
+// слои от центра наружу: лепестков, длина, ширина, наклон в бутоне, наклон в раскрытии
+const LAYERS = [[3,.50,.24,.02,.12],[4,.65,.33,.05,.30],[5,.80,.42,.09,.55],[6,.98,.52,.13,.85],[7,1.15,.62,.18,1.15],[8,1.32,.70,.24,1.42]];
+
+const c = document.getElementById("c"), x = c.getContext("2d");
+let W, H, cw, ch, cols, rows, zb, col;
+function resize(){
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = c.clientWidth; H = c.clientHeight;
+  c.width = W*d; c.height = H*d; x.setTransform(d,0,0,d,0,0);
+  cw = Math.max(4.6, Math.min(W,H)/74); ch = cw*1.25;
+  cols = Math.ceil(W/cw); rows = Math.ceil(H/ch);
+  zb = new Float32Array(cols*rows); col = new Uint8Array(cols*rows);
+  x.font = `700 ${cw*1.6}px monospace`; x.textAlign = "center"; x.textBaseline = "middle";
+}
+addEventListener("resize", resize); resize();
+
+// копия для свечения и летящие искры
+const g = document.createElement("canvas"), gx2 = g.getContext("2d");
+const sparks = Array.from({length:70}, () => ({x:Math.random(), y:Math.random(), v:.015+Math.random()*.035, p:Math.random()*7, s:1+Math.random()*2}));
+
+let start = performance.now(), prev = start, spin = 0, drag = null;
+c.onpointerdown = e => drag = {x:e.clientX, moved:0};
+c.onpointermove = e => { if(!drag) return; const dx = e.clientX-drag.x; spin += dx*.012; drag.moved += Math.abs(dx); drag.x = e.clientX; };
+c.onpointerup = () => { if(drag && drag.moved < 5) start = performance.now(); drag = null; }; // тап = раскрыть заново
+c.onpointercancel = () => drag = null;
+
+const ease = t => { t = Math.max(0, Math.min(1,t)); return t*t*(3-2*t); };
+const TILT = .95, ct = Math.cos(TILT), st = Math.sin(TILT);
+
+function frame(now){
+  const t = (now-start)/1000;
+  if(!drag) spin += Math.min(now-prev, 50)*.0005;
+  prev = now;
+  zb.fill(-1e9);
+  const scale = Math.min(W, H*.7)/2.6;
+
+  LAYERS.forEach(([n,len,wid,bud,open], l) => {
+    const b = ease((t - .4 - (LAYERS.length-1-l)*.35)/3);   // внешние раскрываются первыми
+    const tilt = bud + (open-bud)*b;
+    for(let i=0;i<n;i++){
+      const phi = i*2*Math.PI/n + l*.9 + spin;
+      let r = .04, y = -.25 + (LAYERS.length-l)*.035;
+      for(let j=0;j<=34;j++){
+        const u = j/34;
+        const a = tilt + (.5-u)*(.5+.5*b) + (u**5)*.55*b*(l/5);  // чаша и отогнутый край
+        r += Math.sin(a)*len/34; y += Math.cos(a)*len/34;
+        const w = wid*Math.sqrt(Math.max(0, 1-((u-.56)/.57)**2));
+        const half = Math.min(w/Math.max(r,.12), Math.PI/n*1.35);
+        for(let k=-16;k<=16;k++){
+          const v = k/16, az = phi + v*half;
+          const rr = r*(1 - .06*v*v);
+          const px = rr*Math.cos(az), pz = rr*Math.sin(az), py = y + .05*v*v*u;
+          const y2 = py*ct - pz*st, z2 = py*st + pz*ct;
+          const p = 4/(4-z2);
+          const gx = (W/2 + px*scale*p)/cw | 0, gy = (H*.53 - (y2-.15)*scale*p)/ch | 0;
+          if(gx<0||gy<0||gx>=cols||gy>=rows) continue;
+          const id = gy*cols+gx;
+          if(z2 <= zb[id]) continue;
+          zb[id] = z2;
+          // свет: нормаль лепестка на источник сверху слева
+          const nx = Math.cos(a)*Math.cos(az), ny = -Math.sin(a), nz = Math.cos(a)*Math.sin(az);
+          const ny2 = ny*ct - nz*st, nz2 = ny*st + nz*ct;
+          let s = Math.abs(-.55*nx + .6*ny2 + .58*nz2)*5.5 + u*2.2 - .5;
+          if(u>.94 || Math.abs(v)>.9) s += 3;      // светлая кромка
+          col[id] = Math.max(0, Math.min(9, s|0));
+        }
+      }
+    }
+  });
+
+  // золотые тычинки в серединке
+  const gold = ease((t-2.2)/2);
+  for(let i=0;i<70;i++){
+    const rr = .019*Math.sqrt(i)*gold, az = i*2.39996 + spin;
+    const px = rr*Math.cos(az), pz = rr*Math.sin(az), py = .22 + .08*gold - rr*.3;
+    const y2 = py*ct - pz*st, z2 = py*st + pz*ct + .12, p = 4/(4-z2);
+    const a = (W/2 + px*scale*p)/cw | 0, b = (H*.53 - (y2-.15)*scale*p)/ch | 0, id = b*cols+a;
+    if(gold && a>=0 && b>=0 && a<cols && b<rows && z2>zb[id]){ zb[id] = z2; col[id] = i%5 ? 10 : 9; }
+  }
+
+  x.clearRect(0,0,W,H);
+  for(const k of sparks){
+    const py = ((k.y - t*k.v)%1+1)%1, px = k.x + Math.sin(t*.7+k.p)*.02;
+    x.globalAlpha = .25 + .6*Math.abs(Math.sin(t*1.6+k.p));
+    x.fillStyle = COLORS[k.s>2.4 ? 9 : 7];
+    x.beginPath(); x.arc(px*W, py*H, k.s*.8, 0, 7); x.fill();
+  }
+  x.globalAlpha = 1;
+  let last = -1;
+  for(let gy=0;gy<rows;gy++) for(let gx=0;gx<cols;gx++){
+    const id = gy*cols+gx;
+    if(zb[id] === -1e9) continue;
+    if(col[id] !== last) x.fillStyle = COLORS[last = col[id]];
+    x.fillText(TEXT[(gx + gy*3) % TEXT.length], (gx+.5)*cw, (gy+.5)*ch);
+  }
+  // мягкое свечение: уменьшенная копия поверх себя
+  const gw = Math.ceil(W/7), gh = Math.ceil(H/7);
+  if(g.width!==gw || g.height!==gh){ g.width = gw; g.height = gh; }
+  gx2.clearRect(0,0,gw,gh); gx2.drawImage(c,0,0,gw,gh);
+  x.globalCompositeOperation = "lighter"; x.globalAlpha = .55 + .12*Math.sin(t*1.8);
+  x.drawImage(g,0,0,W,H);
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
